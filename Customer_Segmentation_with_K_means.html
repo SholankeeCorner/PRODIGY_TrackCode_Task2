@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Customer Segmentation</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@3.5.1/dist/chart.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a202c;
+            color: #e2e8f0;
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen p-4">
+
+    <div class="bg-gray-800 p-8 rounded-2xl shadow-lg w-full max-w-4xl">
+        <h1 class="text-4xl font-bold text-center mb-2 text-white">Customer Segmentation</h1>
+        <p class="text-center text-gray-400 mb-8">Clustering customers based on spending and frequency.</p>
+        
+        <div class="p-4 bg-gray-700 rounded-xl">
+            <canvas id="customerChart"></canvas>
+        </div>
+
+        <div class="mt-8 text-center">
+            <p class="text-gray-400">
+                This visualization uses a K-means clustering algorithm implemented in JavaScript
+                to group customers into segments.
+            </p>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+
+            // Simple implementation of StandardScaler
+            class StandardScaler {
+                fit_transform(data) {
+                    const transposedData = this.transpose(data);
+                    this.means = transposedData.map(col => this.mean(col));
+                    this.stdDevs = transposedData.map(col => this.stdDev(col));
+                    
+                    return data.map(row => 
+                        row.map((val, i) => (val - this.means[i]) / (this.stdDevs[i] || 1))
+                    );
+                }
+
+                inverse_transform(data) {
+                    return data.map(row => 
+                        row.map((val, i) => val * this.stdDevs[i] + this.means[i])
+                    );
+                }
+
+                mean(arr) {
+                    return arr.reduce((sum, val) => sum + val, 0) / arr.length;
+                }
+
+                stdDev(arr) {
+                    const m = this.mean(arr);
+                    const variance = arr.reduce((sum, val) => sum + (val - m) ** 2, 0) / (arr.length - 1);
+                    return Math.sqrt(variance);
+                }
+
+                transpose(matrix) {
+                    return matrix[0].map((_, colIndex) => matrix.map(row => row[colIndex]));
+                }
+            }
+
+            // Simple implementation of K-means Clustering
+            class KMeans {
+                constructor(n_clusters, max_iters = 300) {
+                    this.n_clusters = n_clusters;
+                    this.max_iters = max_iters;
+                    this.centroids = [];
+                }
+
+                fit(data) {
+                    // Initialize centroids randomly from the data points
+                    const initialIndices = new Set();
+                    while (initialIndices.size < this.n_clusters) {
+                        initialIndices.add(Math.floor(Math.random() * data.length));
+                    }
+                    this.centroids = Array.from(initialIndices).map(i => [...data[i]]);
+
+                    for (let i = 0; i < this.max_iters; i++) {
+                        // Assignment step
+                        const clusters = this.assignClusters(data);
+
+                        // Update step
+                        const newCentroids = this.updateCentroids(clusters);
+
+                        // Check for convergence
+                        if (JSON.stringify(this.centroids) === JSON.stringify(newCentroids)) {
+                            break;
+                        }
+                        this.centroids = newCentroids;
+                    }
+                    this.labels = this.assignClusters(data).flatMap((c, i) => c.map(() => i));
+                }
+
+                assignClusters(data) {
+                    const clusters = Array.from({ length: this.n_clusters }, () => []);
+                    for (const point of data) {
+                        const distances = this.centroids.map(c => this.euclideanDistance(point, c));
+                        const clusterIndex = distances.indexOf(Math.min(...distances));
+                        clusters[clusterIndex].push(point);
+                    }
+                    return clusters;
+                }
+
+                updateCentroids(clusters) {
+                    return clusters.map(cluster => {
+                        if (cluster.length === 0) return [0, 0]; // Handle empty clusters
+                        const sum = cluster.reduce((acc, point) => [acc[0] + point[0], acc[1] + point[1]], [0, 0]);
+                        return [sum[0] / cluster.length, sum[1] / cluster.length];
+                    });
+                }
+
+                euclideanDistance(p1, p2) {
+                    return Math.sqrt((p1[0] - p2[0]) ** 2 + (p1[1] - p2[1]) ** 2);
+                }
+            }
+
+            // --- DATA GENERATION ---
+            function createSampleDataset(numCustomers = 100) {
+                const dataset = [];
+                const addSegment = (size, mean, stdDev) => {
+                    for (let i = 0; i < size; i++) {
+                        const totalSpend = mean[0] + (Math.random() * 2 - 1) * stdDev[0];
+                        const visitFrequency = mean[1] + (Math.random() * 2 - 1) * stdDev[1];
+                        dataset.push([totalSpend, visitFrequency]);
+                    }
+                };
+                
+                // Segment 1: Low spend, low frequency
+                addSegment(30, [500, 5], [200, 2]);
+                // Segment 2: High spend, moderate frequency
+                addSegment(40, [2500, 15], [500, 3]);
+                // Segment 3: Moderate spend, high frequency
+                addSegment(30, [1200, 25], [300, 4]);
+
+                return dataset;
+            }
+
+            // --- MAIN EXECUTION ---
+            const customerData = createSampleDataset();
+
+            // Scale the data before clustering
+            const scaler = new StandardScaler();
+            const scaledData = scaler.fit_transform(customerData);
+            
+            // Perform K-means clustering
+            const n_clusters = 3;
+            const kmeans = new KMeans(n_clusters);
+            kmeans.fit(scaledData);
+            
+            // Separate data points by cluster
+            const clusteredData = Array.from({ length: n_clusters }, () => []);
+            for (let i = 0; i < customerData.length; i++) {
+                const label = kmeans.labels[i];
+                clusteredData[label].push(customerData[i]);
+            }
+            
+            // Get original centroids for plotting
+            const centroids = scaler.inverse_transform(kmeans.centroids);
+            
+            // Define colors for each cluster
+            const colors = ['#4A90E2', '#FFC107', '#4CAF50', '#F44336', '#9C27B0'];
+            
+            // Prepare data for Chart.js
+            const datasets = clusteredData.map((cluster, i) => ({
+                label: `Cluster ${i + 1}`,
+                data: cluster.map(point => ({ x: point[0], y: point[1] })),
+                backgroundColor: colors[i],
+                pointRadius: 5,
+            }));
+            
+            // Add centroids to the datasets
+            datasets.push({
+                label: 'Centroids',
+                data: centroids.map(point => ({ x: point[0], y: point[1] })),
+                backgroundColor: '#FF0000',
+                borderColor: '#000000',
+                borderWidth: 2,
+                pointStyle: 'crossRot',
+                pointRadius: 10,
+            });
+
+            // Create the scatter chart
+            const ctx = document.getElementById('customerChart').getContext('2d');
+            new Chart(ctx, {
+                type: 'scatter',
+                data: {
+                    datasets: datasets
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            title: {
+                                display: true,
+                                text: 'Total Spend',
+                                color: '#e2e8f0',
+                            },
+                            grid: { color: '#4a5568' },
+                            ticks: { color: '#cbd5e1' }
+                        },
+                        y: {
+                            title: {
+                                display: true,
+                                text: 'Visit Frequency',
+                                color: '#e2e8f0',
+                            },
+                            grid: { color: '#4a5568' },
+                            ticks: { color: '#cbd5e1' }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            labels: {
+                                color: '#e2e8f0',
+                                usePointStyle: true,
+                            }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    const label = context.dataset.label || '';
+                                    const x = context.parsed.x.toFixed(2);
+                                    const y = context.parsed.y.toFixed(2);
+                                    return `${label}: ($${x}, ${y} visits)`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        });
+    </script>
+
+</body>
+</html>
